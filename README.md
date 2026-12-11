@@ -168,9 +168,13 @@ status 1 is a UTF-8 error message. A hand-written loader lives in
 `tests/wasm/loader.ts` and is the starting point for the Kompressor
 integration.
 
-For an indicative number, the 20.5 MB DamagedHelmet bundle converts to a
-12.0 MB GLB in roughly 0.9 to 1.0 seconds in WASM on the development machine,
-with about 85 MB of WebAssembly linear memory.
+For an indicative number, the 20.5 MB DamagedHelmet bundle converts to an
+11.8 MB GLB in roughly 0.6 seconds in WASM on the development machine, with
+about 84 MB of WebAssembly linear memory. The native release binary takes
+about 0.5 seconds for the same conversion.
+
+PNG compression uses the `zlib-rs` backend at the balanced preset. This is
+faster than the default `miniz_oxide` backend and produces smaller files.
 
 ## Testing
 
