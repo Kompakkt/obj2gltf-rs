@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::Cursor;
 
@@ -5,13 +6,13 @@ use crate::error::{Error, Result};
 use crate::io::{FileProvider, extension, file_stem};
 
 #[derive(Debug, Clone)]
-pub struct Texture {
+pub struct Texture<'a> {
     pub name: String,
     /// Lowercase extension including the dot, e.g. ".png".
     pub extension: String,
     pub path: Option<String>,
     /// Original encoded bytes, retained for pass-through embedding.
-    pub source: Option<Vec<u8>>,
+    pub source: Option<Cow<'a, [u8]>>,
     /// Decoded RGBA8 pixels, when decoding was requested.
     pub pixels: Option<Vec<u8>>,
     pub width: usize,
@@ -19,8 +20,13 @@ pub struct Texture {
     pub transparent: bool,
 }
 
-impl Texture {
-    pub fn new(name: String, extension: String, path: Option<String>, source: Vec<u8>) -> Self {
+impl<'a> Texture<'a> {
+    pub fn new(
+        name: String,
+        extension: String,
+        path: Option<String>,
+        source: Cow<'a, [u8]>,
+    ) -> Self {
         Self {
             name,
             extension,
@@ -57,12 +63,12 @@ impl Texture {
             && let Some(pixels) = &self.pixels
             && self.extension == ".png"
         {
-            self.source = Some(encode_png(
+            self.source = Some(Cow::Owned(encode_png(
                 pixels,
                 self.width,
                 self.height,
                 self.transparent,
-            )?);
+            )?));
         }
         if self.source.is_none() {
             return Err(Error::Image(format!(
@@ -75,12 +81,12 @@ impl Texture {
 }
 
 #[derive(Debug, Default)]
-pub struct TextureStore {
-    textures: Vec<Texture>,
+pub struct TextureStore<'a> {
+    textures: Vec<Texture<'a>>,
     by_path: HashMap<String, usize>,
 }
 
-impl TextureStore {
+impl<'a> TextureStore<'a> {
     pub fn new() -> Self {
         Self::default()
     }
@@ -93,23 +99,23 @@ impl TextureStore {
         self.textures.is_empty()
     }
 
-    pub fn get(&self, id: usize) -> &Texture {
+    pub fn get(&self, id: usize) -> &Texture<'a> {
         &self.textures[id]
     }
 
-    pub fn get_mut(&mut self, id: usize) -> &mut Texture {
+    pub fn get_mut(&mut self, id: usize) -> &mut Texture<'a> {
         &mut self.textures[id]
     }
 
-    pub fn into_vec(self) -> Vec<Texture> {
+    pub fn into_vec(self) -> Vec<Texture<'a>> {
         self.textures
     }
 
-    pub fn as_slice(&self) -> &[Texture] {
+    pub fn as_slice(&self) -> &[Texture<'a>] {
         &self.textures
     }
 
-    pub fn add(&mut self, texture: Texture) -> usize {
+    pub fn add(&mut self, texture: Texture<'a>) -> usize {
         let id = self.textures.len();
         self.textures.push(texture);
         id
@@ -120,7 +126,7 @@ impl TextureStore {
     /// The first load wins, matching obj2gltf's per-MTL texture cache.
     pub fn load(
         &mut self,
-        provider: &dyn FileProvider,
+        provider: &'a dyn FileProvider,
         path: &str,
         decode: bool,
         check_transparency: bool,
@@ -154,16 +160,23 @@ impl TextureStore {
     pub fn get_by_path(&self, path: &str) -> Option<usize> {
         self.by_path.get(path).copied()
     }
+
+    /// Release decoded pixel buffers once every material has been converted.
+    pub fn clear_pixels(&mut self) {
+        for texture in &mut self.textures {
+            texture.pixels = None;
+        }
+    }
 }
 
 fn decode_png_texture(
-    texture: &mut Texture,
+    texture: &mut Texture<'_>,
     decode: bool,
     check_transparency: bool,
     keep_source: bool,
 ) -> std::result::Result<(), String> {
     let source = texture.source.as_ref().ok_or("missing PNG source")?;
-    let mut decoder = png::Decoder::new(Cursor::new(source));
+    let mut decoder = png::Decoder::new(Cursor::new(source.as_ref()));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
     let original_color = reader.info().color_type;
@@ -200,7 +213,7 @@ fn decode_png_texture(
 }
 
 fn decode_jpeg_texture(
-    texture: &mut Texture,
+    texture: &mut Texture<'_>,
     decode: bool,
     keep_source: bool,
 ) -> std::result::Result<(), String> {
@@ -208,7 +221,7 @@ fn decode_jpeg_texture(
         return Ok(());
     }
     let source = texture.source.as_ref().ok_or("missing JPEG source")?;
-    let mut decoder = jpeg_decoder::Decoder::new(Cursor::new(source));
+    let mut decoder = jpeg_decoder::Decoder::new(Cursor::new(source.as_ref()));
     let pixels = decoder.decode().map_err(|e| e.to_string())?;
     let info = decoder.info().ok_or("missing JPEG info")?;
     let width = info.width as usize;
@@ -353,7 +366,7 @@ mod tests {
             255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 255, 10, 20, 30, 40,
         ];
         let png = encode_png(&px, 2, 2, true).unwrap();
-        let mut texture = Texture::new("t".into(), ".png".into(), None, png);
+        let mut texture = Texture::new("t".into(), ".png".into(), None, Cow::Owned(png));
         decode_png_texture(&mut texture, true, true, true).unwrap();
         assert_eq!(texture.width, 2);
         assert_eq!(texture.height, 2);
@@ -367,7 +380,7 @@ mod tests {
             255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 10, 20, 30, 255,
         ];
         let png = encode_png(&px, 2, 2, false).unwrap();
-        let mut texture = Texture::new("t".into(), ".png".into(), None, png);
+        let mut texture = Texture::new("t".into(), ".png".into(), None, Cow::Owned(png));
         decode_png_texture(&mut texture, true, false, true).unwrap();
         assert!(!texture.transparent);
         assert_eq!(texture.pixels.as_ref().unwrap()[3], 255);

@@ -28,10 +28,10 @@ pub struct Node {
 }
 
 #[derive(Debug)]
-pub struct ObjData {
+pub struct ObjData<'a> {
     pub nodes: Vec<Node>,
     pub materials: Vec<GltfMaterial>,
-    pub textures: Vec<Texture>,
+    pub textures: Vec<Texture<'a>>,
     pub name: String,
 }
 
@@ -97,12 +97,12 @@ struct ObjParser {
     uses_materials: bool,
 }
 
-pub fn load_obj(
-    provider: &dyn FileProvider,
+pub fn load_obj<'a>(
+    provider: &'a dyn FileProvider,
     obj_path: &str,
     options: &Options,
     warnings: &mut Vec<String>,
-) -> Result<ObjData> {
+) -> Result<ObjData<'a>> {
     let bytes = provider
         .read(obj_path)
         .ok_or_else(|| Error::MissingFile(obj_path.to_string()))?;
@@ -493,16 +493,16 @@ impl ObjParser {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn finish_loading(
+fn finish_loading<'a>(
     nodes: Vec<Node>,
     mut mtl_paths: Vec<String>,
     obj_path: &str,
     obj_dir: &str,
     uses_materials: bool,
-    provider: &dyn FileProvider,
+    provider: &'a dyn FileProvider,
     options: &Options,
     warnings: &mut Vec<String>,
-) -> Result<ObjData> {
+) -> Result<ObjData<'a>> {
     let mut nodes = clean_nodes(nodes);
     if nodes.is_empty() {
         return Err(Error::Other(format!(

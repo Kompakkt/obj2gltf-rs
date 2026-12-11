@@ -115,12 +115,12 @@ impl GltfMaterial {
 
 /// Load and parse one MTL file. Textures are loaded into a fresh store so
 /// that textures from different MTL files stay distinct, matching obj2gltf.
-pub fn load_mtl(
-    provider: &dyn FileProvider,
+pub fn load_mtl<'a>(
+    provider: &'a dyn FileProvider,
     mtl_path: &str,
     options: &Options,
     warnings: &mut Vec<String>,
-) -> Result<(Vec<GltfMaterial>, Vec<Texture>)> {
+) -> Result<(Vec<GltfMaterial>, Vec<Texture<'a>>)> {
     let Some(bytes) = provider.read(mtl_path) else {
         return Ok((Vec::new(), Vec::new()));
     };
@@ -210,6 +210,7 @@ pub fn load_mtl(
         .iter()
         .map(|material| convert_material(material, options, &mut store, warnings))
         .collect();
+    store.clear_pixels();
 
     Ok((converted, store.into_vec()))
 }
@@ -273,12 +274,12 @@ struct ResolvedMaterial {
     alpha_texture: Option<usize>,
 }
 
-fn resolve_material_textures(
+fn resolve_material_textures<'a>(
     material: &mut RawMaterial,
-    provider: &dyn FileProvider,
+    provider: &'a dyn FileProvider,
     mtl_dir: &str,
     options: &Options,
-    store: &mut TextureStore,
+    store: &mut TextureStore<'a>,
     warnings: &mut Vec<String>,
 ) -> ResolvedMaterial {
     if material.diffuse_texture == material.ambient_texture {
@@ -436,13 +437,13 @@ fn resolve_material_textures(
     }
 }
 
-fn load_texture_id(
-    provider: &dyn FileProvider,
+fn load_texture_id<'a>(
+    provider: &'a dyn FileProvider,
     path: Option<&str>,
     mtl_dir: &str,
     opts: SlotOptions,
     secure: bool,
-    store: &mut TextureStore,
+    store: &mut TextureStore<'a>,
     warnings: &mut Vec<String>,
 ) -> Option<usize> {
     let path = path?;
@@ -514,10 +515,10 @@ pub fn default_material(options: &Options, warnings: &mut Vec<String>) -> GltfMa
     convert_material(&resolved, options, &mut TextureStore::new(), warnings)
 }
 
-fn convert_material(
+fn convert_material<'a>(
     raw: &ResolvedMaterial,
     options: &Options,
-    store: &mut TextureStore,
+    store: &mut TextureStore<'a>,
     warnings: &mut Vec<String>,
 ) -> GltfMaterial {
     let mut raw = raw.clone();
@@ -531,10 +532,10 @@ fn convert_material(
     }
 }
 
-fn create_metallic_roughness_material(
+fn create_metallic_roughness_material<'a>(
     raw: &ResolvedMaterial,
     options: &Options,
-    store: &mut TextureStore,
+    store: &mut TextureStore<'a>,
     warnings: &mut Vec<String>,
 ) -> GltfMaterial {
     let emissive_texture = raw.emissive_texture;
@@ -612,10 +613,10 @@ fn create_metallic_roughness_material(
     }
 }
 
-fn create_specular_glossiness_material(
+fn create_specular_glossiness_material<'a>(
     raw: &ResolvedMaterial,
     options: &Options,
-    store: &mut TextureStore,
+    store: &mut TextureStore<'a>,
     warnings: &mut Vec<String>,
 ) -> GltfMaterial {
     let emissive_texture = raw.emissive_texture;
@@ -708,8 +709,8 @@ fn convert_traditional_to_metallic_roughness(material: &mut ResolvedMaterial) {
     material.specular_shininess = roughness_factor;
 }
 
-fn create_metallic_roughness_texture(
-    store: &mut TextureStore,
+fn create_metallic_roughness_texture<'a>(
+    store: &mut TextureStore<'a>,
     metallic_texture: Option<usize>,
     roughness_texture: Option<usize>,
     occlusion_texture: Option<usize>,
@@ -796,12 +797,11 @@ fn create_metallic_roughness_texture(
         .map(|&id| store.get(id).name.clone())
         .collect::<Vec<_>>()
         .join("_");
-    let texture = Texture::generated(name, width, height, pixels, false);
-    Some(store.add(texture))
+    add_generated_texture(store, name, width, height, pixels, false, warnings)
 }
 
-fn create_specular_glossiness_texture(
-    store: &mut TextureStore,
+fn create_specular_glossiness_texture<'a>(
+    store: &mut TextureStore<'a>,
     specular_texture: Option<usize>,
     glossiness_texture: Option<usize>,
     options: &Options,
@@ -869,12 +869,11 @@ fn create_specular_glossiness_texture(
         .join("_");
     // Glossiness lives in the alpha channel. obj2gltf drops it by encoding
     // RGB here; preserve it so KHR_materials_pbrSpecularGlossiness is correct.
-    let texture = Texture::generated(name, width, height, pixels, true);
-    Some(store.add(texture))
+    add_generated_texture(store, name, width, height, pixels, true, warnings)
 }
 
-fn create_diffuse_alpha_texture(
-    store: &mut TextureStore,
+fn create_diffuse_alpha_texture<'a>(
+    store: &mut TextureStore<'a>,
     diffuse_texture: Option<usize>,
     alpha_texture: Option<usize>,
     warnings: &mut Vec<String>,
@@ -924,11 +923,28 @@ fn create_diffuse_alpha_texture(
     write_channel(&mut pixels, alpha_channel, 3);
 
     let name = store.get(diffuse_texture).name.clone();
-    let texture = Texture::generated(name, width, height, pixels, true);
+    add_generated_texture(store, name, width, height, pixels, true, warnings)
+}
+
+fn add_generated_texture<'a>(
+    store: &mut TextureStore<'a>,
+    name: String,
+    width: usize,
+    height: usize,
+    pixels: Vec<u8>,
+    transparent: bool,
+    warnings: &mut Vec<String>,
+) -> Option<usize> {
+    let mut texture = Texture::generated(name, width, height, pixels, transparent);
+    if let Err(error) = texture.ensure_source() {
+        warnings.push(format!("Could not encode generated texture: {error}"));
+        return None;
+    }
+    texture.pixels = None;
     Some(store.add(texture))
 }
 
-fn minimum_dimensions(store: &TextureStore, ids: &[usize]) -> (usize, usize) {
+fn minimum_dimensions(store: &TextureStore<'_>, ids: &[usize]) -> (usize, usize) {
     let mut width = usize::MAX;
     let mut height = usize::MAX;
     for &id in ids {

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// Abstraction over the filesystem or an in-memory bundle.
@@ -6,7 +7,7 @@ use std::collections::HashMap;
 /// [`FsProvider`]; the WASM caller supplies a [`BundleProvider`] built from
 /// the uploaded files.
 pub trait FileProvider {
-    fn read(&self, path: &str) -> Option<Vec<u8>>;
+    fn read<'a>(&'a self, path: &str) -> Option<Cow<'a, [u8]>>;
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -15,8 +16,8 @@ pub struct FsProvider;
 
 #[cfg(not(target_arch = "wasm32"))]
 impl FileProvider for FsProvider {
-    fn read(&self, path: &str) -> Option<Vec<u8>> {
-        std::fs::read(path).ok()
+    fn read<'a>(&'a self, path: &str) -> Option<Cow<'a, [u8]>> {
+        std::fs::read(path).ok().map(Cow::Owned)
     }
 }
 
@@ -48,8 +49,39 @@ impl BundleProvider {
 }
 
 impl FileProvider for BundleProvider {
-    fn read(&self, path: &str) -> Option<Vec<u8>> {
-        self.files.get(&normalize_path(path)).cloned()
+    fn read<'a>(&'a self, path: &str) -> Option<Cow<'a, [u8]>> {
+        self.files
+            .get(&normalize_path(path))
+            .map(|data| Cow::Borrowed(data.as_slice()))
+    }
+}
+
+/// A bundle that borrows file data instead of owning it. The WASM ABI uses
+/// this to point directly into the input buffer.
+#[derive(Debug, Default)]
+pub struct BundleView<'a> {
+    files: HashMap<String, &'a [u8]>,
+}
+
+impl<'a> BundleView<'a> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn insert(&mut self, path: impl AsRef<str>, data: &'a [u8]) {
+        self.files.insert(normalize_path(path.as_ref()), data);
+    }
+
+    pub fn contains(&self, path: &str) -> bool {
+        self.files.contains_key(&normalize_path(path))
+    }
+}
+
+impl<'a> FileProvider for BundleView<'a> {
+    fn read<'s>(&'s self, path: &str) -> Option<Cow<'s, [u8]>> {
+        self.files
+            .get(&normalize_path(path))
+            .map(|data| Cow::Borrowed(*data))
     }
 }
 

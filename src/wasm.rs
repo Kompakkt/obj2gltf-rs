@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::io::BundleProvider;
+use crate::io::BundleView;
 use crate::{Axis, Options, OverridingTextures};
 
 const MAGIC: &[u8; 4] = b"O2GB";
@@ -69,7 +69,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn parse_bundle(input: &[u8]) -> Result<(BundleProvider, String, Options), String> {
+fn parse_bundle(input: &[u8]) -> Result<(BundleView<'_>, String, Options), String> {
     let mut reader = Reader::new(input);
     if reader.bytes(4)? != MAGIC {
         return Err("invalid bundle magic".to_string());
@@ -80,11 +80,11 @@ fn parse_bundle(input: &[u8]) -> Result<(BundleProvider, String, Options), Strin
     }
     let obj_path = reader.string()?;
     let file_count = reader.u32()? as usize;
-    let mut bundle = BundleProvider::new();
+    let mut bundle = BundleView::new();
     for _ in 0..file_count {
         let path = reader.string()?;
         let length = reader.u32()? as usize;
-        let data = reader.bytes(length)?.to_vec();
+        let data = reader.bytes(length)?;
         bundle.insert(path, data);
     }
 

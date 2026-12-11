@@ -234,15 +234,15 @@ struct BufferOutput {
 
 struct WriterState<'a> {
     gltf: Gltf,
-    textures: Vec<Texture>,
+    textures: Vec<Texture<'a>>,
     image_texture_ids: Vec<usize>,
     texture_index_by_id: HashMap<usize, usize>,
     options: &'a Options,
 }
 
-pub fn create_and_write(
-    obj: ObjData,
-    options: &Options,
+pub fn create_and_write<'a>(
+    obj: ObjData<'a>,
+    options: &'a Options,
     warnings: &mut Vec<String>,
 ) -> Result<crate::Conversion> {
     let ObjData {
@@ -335,6 +335,9 @@ pub fn create_and_write(
     for texture_id in writer.image_texture_ids.clone() {
         writer.textures[texture_id].ensure_source()?;
     }
+    for texture_id in writer.image_texture_ids.clone() {
+        writer.textures[texture_id].pixels = None;
+    }
 
     let mut resources_buffers = Vec::new();
     let mut resources_images = Vec::new();
@@ -350,7 +353,7 @@ pub fn create_and_write(
             writer.gltf.images[index].uri = Some(file_name.clone());
             resources_images.push(crate::Resource {
                 name: file_name,
-                data: source.clone(),
+                data: source.to_vec(),
             });
         }
     } else {
@@ -380,10 +383,6 @@ pub fn create_and_write(
         if let Some(buffer) = writer.gltf.buffers.first_mut() {
             buffer.byte_length = binary.len();
         }
-        if buffer_output.sources.is_empty() {
-            buffer_output.sources.push(Vec::new());
-        }
-        buffer_output.sources[0] = binary.clone();
         buffer_output.binary = binary;
     }
 
@@ -414,7 +413,7 @@ pub fn create_and_write(
     }
 
     if options.binary {
-        let binary = if writer
+        let mut binary = if writer
             .gltf
             .buffers
             .first()
@@ -422,10 +421,10 @@ pub fn create_and_write(
         {
             Vec::new()
         } else {
-            buffer_output.binary.clone()
+            std::mem::take(&mut buffer_output.binary)
         };
         let json = serde_json::to_vec(&writer.gltf).map_err(|e| Error::Gltf(e.to_string()))?;
-        let glb = crate::glb::write_glb(&json, &binary);
+        let glb = crate::glb::write_glb(&json, &mut binary);
         Ok(crate::Conversion {
             glb: Some(glb),
             gltf: None,
@@ -860,7 +859,7 @@ fn add_combined_buffers(gltf: &mut Gltf, buffer_state: BufferState, name: &str) 
         uri: None,
     });
     BufferOutput {
-        sources: vec![binary.clone()],
+        sources: Vec::new(),
         binary,
     }
 }
