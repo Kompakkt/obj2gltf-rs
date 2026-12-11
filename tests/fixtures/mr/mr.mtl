@@ -1,0 +1,5 @@
+newmtl MR
+Kd 0.8 0.7 0.6
+Ks 0.9 0.9 0.9
+Ns 300
+map_Kd base.png

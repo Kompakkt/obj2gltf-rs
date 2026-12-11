@@ -1,0 +1,9 @@
+newmtl Red
+Kd 1 0 0
+Ns 100
+map_Kd red.png
+
+newmtl Blue
+Kd 0 0 1
+Ns 10
+map_Kd blue.png

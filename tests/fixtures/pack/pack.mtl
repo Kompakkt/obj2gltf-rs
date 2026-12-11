@@ -1,0 +1,7 @@
+newmtl Pack
+Kd 1 1 1
+Ns 200
+map_Kd base.png
+map_Ks metal.png
+map_Ns rough.png
+map_Ka ao.png

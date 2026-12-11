@@ -1,0 +1,5 @@
+newmtl Alpha
+Kd 1 1 1
+Ns 50
+map_Kd diffuse.png
+map_d alpha.png

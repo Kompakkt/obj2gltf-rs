@@ -1,0 +1,7 @@
+newmtl SG
+Kd 0.5 0.6 0.7
+Ks 1 1 1
+Ns 400
+map_Kd base.png
+map_Ks spec.png
+map_Ns spec.png
