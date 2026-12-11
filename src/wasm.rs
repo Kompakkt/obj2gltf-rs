@@ -5,6 +5,8 @@ use crate::{Axis, Options, OverridingTextures};
 
 const MAGIC: &[u8; 4] = b"O2GB";
 const VERSION: u32 = 1;
+/// Bumped whenever the exported function set or result framing changes.
+const ABI_VERSION: u32 = 1;
 const FLAG_BINARY: u32 = 1 << 0;
 const FLAG_CHECK_TRANSPARENCY: u32 = 1 << 1;
 const FLAG_DOUBLE_SIDED: u32 = 1 << 2;
@@ -142,6 +144,11 @@ fn result_buffer(payload: &[u8], status: u8) -> Box<[u8]> {
     result.extend_from_slice(&(payload.len() as u32).to_le_bytes());
     result.extend_from_slice(payload);
     result.into_boxed_slice()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn o2g_abi_version() -> u32 {
+    ABI_VERSION
 }
 
 #[unsafe(no_mangle)]

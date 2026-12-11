@@ -32,6 +32,9 @@ const FLAG_SPECULAR_GLOSSINESS = 1 << 6;
 const FLAG_UNLIT = 1 << 7;
 const FLAG_WINDING_SANITIZATION = 1 << 8;
 
+// Keep in sync with ABI_VERSION in src/wasm.rs.
+const ABI_VERSION = 1;
+
 const encoder = new TextEncoder();
 
 function u32(value: number): Uint8Array {
@@ -109,6 +112,7 @@ export function encodeBundle(
 
 interface WasmExports {
   memory: WebAssembly.Memory;
+  o2g_abi_version(): number;
   o2g_alloc(length: number): number;
   o2g_free(pointer: number, length: number): void;
   o2g_convert(pointer: number, length: number): number;
@@ -120,6 +124,10 @@ export async function loadConverter(wasmPath: string) {
   const bytes = await Bun.file(wasmPath).arrayBuffer();
   const { instance } = await WebAssembly.instantiate(bytes, {});
   const exports = instance.exports as unknown as WasmExports;
+  const abiVersion = exports.o2g_abi_version();
+  if (abiVersion !== ABI_VERSION) {
+    throw new Error(`obj2gltf WASM ABI mismatch: expected ${ABI_VERSION}, got ${abiVersion}`);
+  }
 
   function convert(bundle: Uint8Array): Uint8Array {
     const inputPointer = exports.o2g_alloc(bundle.length);

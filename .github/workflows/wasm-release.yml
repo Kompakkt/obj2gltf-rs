@@ -1,0 +1,77 @@
+name: WASM release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, for example v0.1.0"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  WASM_NAME: obj2gltf_rs.wasm
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked --release --target wasm32-unknown-unknown --lib
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp "target/wasm32-unknown-unknown/release/$WASM_NAME" dist/
+          (cd dist && sha256sum "$WASM_NAME" > "$WASM_NAME.sha256")
+          cat "dist/$WASM_NAME.sha256"
+      - name: Verify the module has no imports
+        run: |
+          node -e '
+            const fs = require("fs");
+            const name = process.env.WASM_NAME;
+            const module = new WebAssembly.Module(fs.readFileSync(`dist/${name}`));
+            const imports = WebAssembly.Module.imports(module);
+            if (imports.length > 0) {
+              console.error("unexpected WASM imports:", imports);
+              process.exit(1);
+            }
+            console.log("WASM module has no imports");
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: obj2gltf-rs-wasm
+          path: dist/*
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            gh release create "$TAG" dist/* --generate-notes --title "$TAG" --target "$GITHUB_SHA"
+          else
+            gh release create "$TAG" dist/* --generate-notes --title "$TAG" --verify-tag
+          fi
