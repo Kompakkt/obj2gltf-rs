@@ -1,6 +1,6 @@
 [package]
 name = "obj2gltf-rs"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 description = "OBJ to glTF 2.0 converter, with a WASM-friendly core"
 license = "AGPL-3.0-only"
