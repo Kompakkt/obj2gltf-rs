@@ -1,0 +1,16 @@
+# Blender 5.2.5 LTS
+# www.blender.org
+mtllib blender-malformed-corrupt-png.mtl
+o TexturedPlane
+v -0.500000 0.000000 0.500000
+v 0.500000 0.000000 0.500000
+v 0.500000 0.000000 -0.500000
+v -0.500000 0.000000 -0.500000
+vn -0.0000 1.0000 -0.0000
+vt 0.000000 0.000000
+vt 1.000000 0.000000
+vt 1.000000 1.000000
+vt 0.000000 1.000000
+s 0
+usemtl TexturedMaterial
+f 1/1/1 2/2/1 3/3/1 4/4/1

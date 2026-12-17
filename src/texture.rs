@@ -175,6 +175,9 @@ fn decode_png_texture(
     check_transparency: bool,
     keep_source: bool,
 ) -> std::result::Result<(), String> {
+    if !decode && !check_transparency {
+        return Ok(());
+    }
     let source = texture.source.as_ref().ok_or("missing PNG source")?;
     let mut decoder = png::Decoder::new(Cursor::new(source.as_ref()));
     decoder.set_transformations(png::Transformations::normalize_to_color8());

@@ -27,3 +27,6 @@ dist/
 
 # Local parity output
 examples/damaged-helmet/*-obj2gltf-rs-export.glb
+
+# Generated on demand (65,792 vertices) by scripts/blender/generate_corpus.py --include-large
+tests/fixtures/blender-large-u32/

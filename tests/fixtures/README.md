@@ -13,3 +13,89 @@ because obj2gltf 3.2.0 encodes the packed specular-glossiness image as RGB.
 Our output keeps glossiness in the alpha channel, as the extension requires;
 the SG test compares JSON and image dimensions but not pixels, and a separate
 test asserts the alpha channel.
+
+## Blender-exported corpus
+
+The `blender-*` fixtures are generated from Blender 5.2.5 LTS with
+`scripts/blender/generate_corpus.py` using `bpy.ops.wm.obj_export` (run through
+the Blender MCP server or headless). The script clears and recreates each
+`tests/fixtures/blender-*` directory, so regenerate the `reference.glb` files
+afterward. All use default converter options unless noted.
+
+| Case | Coverage |
+| --- | --- |
+| `blender-basic` | Cube, quads, flat normals, and Blender's default MTL fields (`Ns`, `Ka`, `Kd`, `Ks`, `Ke`, `Ni`, `d`, `illum`). |
+| `blender-triangulated` | Pentagonal prism exported with `export_triangulated_mesh=True`. |
+| `blender-no-attrs` | Box exported with `export_uv=False, export_normals=False`. |
+| `blender-axis` | Asymmetric box exported with forward Y and up Z; reference and test use `--inputUpAxis Z --outputUpAxis Y`. |
+| `blender-textured` | PNG base color and normal map under `textures/`, producing `map_Kd` and `map_Bump -bm 1.000000`. |
+| `blender-jpeg` | JPEG base color texture under `textures/`. |
+| `blender-alpha` | RGBA PNG linked to Principled Alpha; `map_Kd` and `map_d` reference the same file. |
+| `blender-transparency-check` | RGBA base color PNG with no `map_d`; reference and test use `--checkTransparency`. |
+| `blender-multimat` | Two material slots with per-face `usemtl` switching and constant material alpha 0.5 (`d 0.5`). |
+| `blender-objects` | Two transformed objects with different materials; transforms are baked on export. |
+| `blender-groups` | Same scene exported with `export_object_groups=True` and `export_material_groups=True`. |
+| `blender-ngons` | Concave hexagon, quad, and triangle faces in one mesh. |
+| `blender-names` | Long object and material names as written by Blender (spaces become underscores). |
+| `blender-smooth` | Smooth-shaded octahedron. |
+| `blender-large-u32` | 257x256 grid with 65,792 vertices requiring uint32 indices. Generated on demand; the directory is gitignored and its test skips when absent. |
+
+Malformed variants are derived from Blender exports in the same script:
+
+| Case | Behavior |
+| --- | --- |
+| `blender-malformed-truncated-face` | First face reduced to two vertices; obj2gltf ignores it and still writes a reference GLB. |
+| `blender-malformed-out-of-range` | First face references position 9999; obj2gltf exits with "Position index 9998 is out of bounds". Our converter returns `Error::Parse` with a one-based index and line number, so there is no reference GLB. |
+| `blender-malformed-missing-mtl` | Exported MTL removed; both warn and fall back to the default material. |
+| `blender-malformed-missing-texture` | `textures/` removed; both warn and ignore the missing textures. |
+| `blender-malformed-corrupt-png` | `textures/checker.png` replaced with 12 invalid bytes; with no decode or transparency check needed, both embed the raw bytes and write a reference GLB. |
+| `blender-malformed-corrupt-jpeg` | `textures/checker.jpg` replaced with 13 invalid bytes; both embed the raw bytes and write a reference GLB. |
+| `blender-malformed-zero-area` | Degenerate triangle `f 1/1/1 1/1/1 2/2/1` appended; parity with obj2gltf. |
+| `blender-malformed-duplicate-names` | Both objects and both materials renamed to `DuplicateNode` / `DuplicateMaterial`; parity with obj2gltf. |
+
+Malformed deviations from obj2gltf:
+
+- Out-of-range position indices are rejected by both converters, but the error
+  wording differs: obj2gltf reports the zero-based index without a line number,
+  while ours reports a parse error with a one-based index and line number.
+
+The corrupt-image fixtures cannot be pixel-compared because their image bytes
+are intentionally invalid. `blender_corrupt_textures_pass_through_like_obj2gltf`
+checks their accessor bytes, JSON, and raw image bytes instead.
+
+## Regenerating Blender fixtures
+
+1. Generate OBJ/MTL/textures with Blender.
+
+   Through the Blender MCP server while Blender is running:
+
+   ```python
+   path = "/path/to/obj2gltf-rs/scripts/blender/generate_corpus.py"
+   ns = {"__name__": "corpus_generator", "__file__": path}
+   exec(compile(open(path, encoding="utf-8").read(), path, "exec"), ns)
+   result = ns["generate_corpus"]()
+   ```
+
+   Headless or via a `--python` run:
+
+   ```bash
+   blender --background --factory-startup --python scripts/blender/generate_corpus.py
+   blender --background --factory-startup --python scripts/blender/generate_corpus.py -- --include-large
+   blender --background --factory-startup --python scripts/blender/generate_corpus.py -- --only blender-basic
+   ```
+
+   `--only NAME` is repeatable. `blender-large-u32` requires `--include-large`.
+
+2. Regenerate `reference.glb` files with the patched obj2gltf 3.2.0 CLI:
+
+   ```bash
+   OBJ2GLTF=/path/to/patched/obj2gltf-3.2.0/bin/obj2gltf.js scripts/blender/generate_references.sh
+   INCLUDE_LARGE=1 OBJ2GLTF=/path/to/patched/obj2gltf-3.2.0/bin/obj2gltf.js scripts/blender/generate_references.sh
+   ```
+
+   The script applies `--inputUpAxis Z --outputUpAxis Y` for `blender-axis`,
+   `--checkTransparency` for `blender-transparency-check`, and skips
+   `blender-malformed-out-of-range`. The patched obj2gltf directory needs its
+   `node_modules` installed (including cesium 1.86.1).
+
+3. Run `cargo test --test fixtures`.

@@ -668,41 +668,20 @@ fn triangulate_polygon(points: &[[f64; 3]]) -> Option<(Vec<usize>, bool)> {
     if points.len() < 3 {
         return None;
     }
-    let normal = newell_normal(points);
-    let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
-    if length < 1e-12 {
-        return None;
-    }
-    let normal = [normal[0] / length, normal[1] / length, normal[2] / length];
-    let ax = normal[0].abs();
-    let ay = normal[1].abs();
-    let az = normal[2].abs();
-
-    // Project along the dominant normal axis. This mirrors Cesium's choice of
-    // the two largest OBB axes for axis-aligned polygons.
-    let (axis1, axis2) = if ax >= ay && ax >= az {
-        ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0])
-    } else if ay >= az {
-        ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
-    } else {
-        ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
-    };
-
-    let center = [
-        points.iter().map(|p| p[0]).sum::<f64>() / points.len() as f64,
-        points.iter().map(|p| p[1]).sum::<f64>() / points.len() as f64,
-        points.iter().map(|p| p[2]).sum::<f64>() / points.len() as f64,
-    ];
+    let projection = project_points_to_2d(points)?;
 
     let mut coords = Vec::with_capacity(points.len() * 2);
     for point in points {
         let v = [
-            point[0] - center[0],
-            point[1] - center[1],
-            point[2] - center[2],
+            point[0] - projection.center[0],
+            point[1] - projection.center[1],
+            point[2] - projection.center[2],
         ];
-        coords.push(v[0] * axis1[0] + v[1] * axis1[1] + v[2] * axis1[2]);
-        coords.push(v[0] * axis2[0] + v[1] * axis2[1] + v[2] * axis2[2]);
+        coords.push(dot(projection.axis1, v));
+        coords.push(dot(projection.axis2, v));
+    }
+    if coords.iter().any(|value| !value.is_finite()) {
+        return None;
     }
 
     let mut area = 0.0;
@@ -710,7 +689,20 @@ fn triangulate_polygon(points: &[[f64; 3]]) -> Option<(Vec<usize>, bool)> {
         let j = (i + 1) % points.len();
         area += coords[i * 2] * coords[j * 2 + 1] - coords[j * 2] * coords[i * 2 + 1];
     }
-    let winding_correct = area >= 0.0;
+    if !area.is_finite() || area == 0.0 {
+        return None;
+    }
+    let mut distinct = Vec::with_capacity(points.len());
+    for chunk in coords.as_chunks::<2>().0 {
+        let point = (chunk[0], chunk[1]);
+        if !distinct.contains(&point) {
+            distinct.push(point);
+        }
+    }
+    if distinct.len() < 3 {
+        return None;
+    }
+    let winding_correct = area > 0.0;
 
     let Ok(indices) = earcutr::earcut(&coords, &[], 2) else {
         return None;
@@ -722,16 +714,221 @@ fn triangulate_polygon(points: &[[f64; 3]]) -> Option<(Vec<usize>, bool)> {
     }
 }
 
-fn newell_normal(points: &[[f64; 3]]) -> [f64; 3] {
-    let mut normal = [0.0, 0.0, 0.0];
-    for i in 0..points.len() {
-        let current = points[i];
-        let next = points[(i + 1) % points.len()];
-        normal[0] += (current[1] - next[1]) * (current[2] + next[2]);
-        normal[1] += (current[2] - next[2]) * (current[0] + next[0]);
-        normal[2] += (current[0] - next[0]) * (current[1] + next[1]);
+struct Projection2D {
+    center: [f64; 3],
+    axis1: [f64; 3],
+    axis2: [f64; 3],
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn magnitude(v: [f64; 3]) -> f64 {
+    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+}
+
+fn normalize(v: [f64; 3]) -> [f64; 3] {
+    let mag = magnitude(v);
+    [v[0] / mag, v[1] / mag, v[2] / mag]
+}
+
+// Column-major 3x3 helpers matching Cesium.Matrix3, used for OBB projection.
+fn matrix_multiply(left: &[f64; 9], right: &[f64; 9]) -> [f64; 9] {
+    let mut result = [0.0; 9];
+    for column in 0..3 {
+        for row in 0..3 {
+            result[column * 3 + row] = (0..3)
+                .map(|k| left[k * 3 + row] * right[column * 3 + k])
+                .sum();
+        }
     }
-    normal
+    result
+}
+
+fn matrix_transpose(matrix: &[f64; 9]) -> [f64; 9] {
+    let mut result = [0.0; 9];
+    for column in 0..3 {
+        for row in 0..3 {
+            result[column * 3 + row] = matrix[row * 3 + column];
+        }
+    }
+    result
+}
+
+fn off_diagonal_frobenius_norm(matrix: &[f64; 9]) -> f64 {
+    let row_val = [1usize, 0, 0];
+    let col_val = [2usize, 2, 1];
+    let mut norm = 0.0;
+    for i in 0..3 {
+        let temp = matrix[col_val[i] * 3 + row_val[i]];
+        norm += 2.0 * temp * temp;
+    }
+    norm.sqrt()
+}
+
+fn frobenius_norm(matrix: &[f64; 9]) -> f64 {
+    matrix.iter().map(|value| value * value).sum::<f64>().sqrt()
+}
+
+fn shur_decomposition(matrix: &[f64; 9]) -> [f64; 9] {
+    const EPSILON15: f64 = 1.0e-15;
+    let row_val = [1usize, 0, 0];
+    let col_val = [2usize, 2, 1];
+    let mut max_diagonal = 0.0;
+    let mut rot_axis = 1usize;
+    for i in 0..3 {
+        let temp = matrix[col_val[i] * 3 + row_val[i]].abs();
+        if temp > max_diagonal {
+            rot_axis = i;
+            max_diagonal = temp;
+        }
+    }
+    let mut c = 1.0;
+    let mut s = 0.0;
+    let p = row_val[rot_axis];
+    let q = col_val[rot_axis];
+    if matrix[q * 3 + p].abs() > EPSILON15 {
+        let qq = matrix[q * 3 + q];
+        let pp = matrix[p * 3 + p];
+        let qp = matrix[q * 3 + p];
+        let tau = (qq - pp) / 2.0 / qp;
+        let t = if tau < 0.0 {
+            -1.0 / (-tau + (1.0 + tau * tau).sqrt())
+        } else {
+            1.0 / (tau + (1.0 + tau * tau).sqrt())
+        };
+        c = 1.0 / (1.0 + t * t).sqrt();
+        s = t * c;
+    }
+    let mut result = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    result[p * 3 + p] = c;
+    result[q * 3 + q] = c;
+    result[q * 3 + p] = s;
+    result[p * 3 + q] = -s;
+    result
+}
+
+fn compute_eigen_decomposition(matrix: &[f64; 9]) -> [f64; 9] {
+    const EPSILON20: f64 = 1.0e-20;
+    let mut unitary = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    let mut diagonal = *matrix;
+    let epsilon = EPSILON20 * frobenius_norm(&diagonal);
+    let mut count = 0;
+    let mut sweep = 0;
+    while sweep < 10 && off_diagonal_frobenius_norm(&diagonal) > epsilon {
+        let j = shur_decomposition(&diagonal);
+        let j_transpose = matrix_transpose(&j);
+        diagonal = matrix_multiply(&diagonal, &j);
+        diagonal = matrix_multiply(&j_transpose, &diagonal);
+        unitary = matrix_multiply(&unitary, &j);
+        count += 1;
+        if count > 2 {
+            sweep += 1;
+            count = 0;
+        }
+    }
+    unitary
+}
+
+fn project_points_to_2d(points: &[[f64; 3]]) -> Option<Projection2D> {
+    if points
+        .iter()
+        .any(|point| point.iter().any(|value| !value.is_finite()))
+    {
+        return None;
+    }
+    let inv_length = 1.0 / points.len() as f64;
+    let mut mean = [0.0; 3];
+    for point in points {
+        mean[0] += point[0];
+        mean[1] += point[1];
+        mean[2] += point[2];
+    }
+    mean[0] *= inv_length;
+    mean[1] *= inv_length;
+    mean[2] *= inv_length;
+
+    let (mut exx, mut exy, mut exz, mut eyy, mut eyz, mut ezz) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    for point in points {
+        let x = point[0] - mean[0];
+        let y = point[1] - mean[1];
+        let z = point[2] - mean[2];
+        exx += x * x;
+        exy += x * y;
+        exz += x * z;
+        eyy += y * y;
+        eyz += y * z;
+        ezz += z * z;
+    }
+    exx *= inv_length;
+    exy *= inv_length;
+    exz *= inv_length;
+    eyy *= inv_length;
+    eyz *= inv_length;
+    ezz *= inv_length;
+
+    let covariance = [exx, exy, exz, exy, eyy, eyz, exz, eyz, ezz];
+    if covariance.iter().any(|value| !value.is_finite()) {
+        return None;
+    }
+    let unitary = compute_eigen_decomposition(&covariance);
+
+    let e1 = [unitary[0], unitary[1], unitary[2]];
+    let e2 = [unitary[3], unitary[4], unitary[5]];
+    let e3 = [unitary[6], unitary[7], unitary[8]];
+    let (mut u1, mut u2, mut u3) = (-f64::MAX, -f64::MAX, -f64::MAX);
+    let (mut l1, mut l2, mut l3) = (f64::MAX, f64::MAX, f64::MAX);
+    for point in points {
+        let p = *point;
+        u1 = u1.max(dot(e1, p));
+        u2 = u2.max(dot(e2, p));
+        u3 = u3.max(dot(e3, p));
+        l1 = l1.min(dot(e1, p));
+        l2 = l2.min(dot(e2, p));
+        l3 = l3.min(dot(e3, p));
+    }
+    let s1 = 0.5 * (l1 + u1);
+    let s2 = 0.5 * (l2 + u2);
+    let s3 = 0.5 * (l3 + u3);
+    let center = [
+        e1[0] * s1 + e2[0] * s2 + e3[0] * s3,
+        e1[1] * s1 + e2[1] * s2 + e3[1] * s3,
+        e1[2] * s1 + e2[2] * s2 + e3[2] * s3,
+    ];
+    let scale = [0.5 * (u1 - l1), 0.5 * (u2 - l2), 0.5 * (u3 - l3)];
+    let x_axis = [e1[0] * scale[0], e1[1] * scale[0], e1[2] * scale[0]];
+    let y_axis = [e2[0] * scale[1], e2[1] * scale[1], e2[2] * scale[1]];
+    let z_axis = [e3[0] * scale[2], e3[1] * scale[2], e3[2] * scale[2]];
+
+    let x_mag = magnitude(x_axis);
+    let y_mag = magnitude(y_axis);
+    let z_mag = magnitude(z_axis);
+    if !x_mag.is_finite() || !y_mag.is_finite() || !z_mag.is_finite() {
+        return None;
+    }
+    if (x_mag == 0.0 && (y_mag == 0.0 || z_mag == 0.0)) || (y_mag == 0.0 && z_mag == 0.0) {
+        return None;
+    }
+    let min = x_mag.min(y_mag).min(z_mag);
+    let mut axis1 = None;
+    let mut axis2 = None;
+    if min == y_mag || min == z_mag {
+        axis1 = Some(x_axis);
+    }
+    if min == x_mag {
+        axis1 = Some(y_axis);
+    } else if min == z_mag {
+        axis2 = Some(y_axis);
+    }
+    if min == x_mag || min == y_mag {
+        axis2 = Some(z_axis);
+    }
+    Some(Projection2D {
+        center,
+        axis1: normalize(axis1?),
+        axis2: normalize(axis2?),
+    })
 }
 
 fn get_mtl_paths(line: &str) -> Vec<String> {
@@ -797,13 +994,11 @@ fn normalize_name(name: Option<String>) -> Option<String> {
 }
 
 fn starts_with_ci(value: &str, prefix: &str) -> bool {
-    value.len() >= prefix.len() && value[..prefix.len()].eq_ignore_ascii_case(prefix)
+    value
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
 fn slice_after(value: &str, index: usize) -> &str {
-    if value.len() >= index {
-        &value[index..]
-    } else {
-        ""
-    }
+    value.get(index..).unwrap_or("")
 }

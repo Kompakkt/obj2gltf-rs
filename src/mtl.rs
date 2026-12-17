@@ -1047,23 +1047,20 @@ fn correct_alpha(alpha: f64) -> f64 {
 }
 
 fn starts_with_ci(value: &str, prefix: &str) -> bool {
-    value.len() >= prefix.len() && value[..prefix.len()].eq_ignore_ascii_case(prefix)
+    value
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
 fn keyword_rest_ci<'a>(value: &'a str, keyword: &str) -> Option<&'a str> {
-    if value.len() >= keyword.len() && value[..keyword.len()].eq_ignore_ascii_case(keyword) {
-        Some(&value[keyword.len()..])
-    } else {
-        None
-    }
+    value
+        .get(..keyword.len())
+        .filter(|head| head.eq_ignore_ascii_case(keyword))?;
+    value.get(keyword.len()..)
 }
 
 fn slice_after(value: &str, index: usize) -> &str {
-    if value.len() >= index {
-        &value[index..]
-    } else {
-        ""
-    }
+    value.get(index..).unwrap_or("")
 }
 
 #[cfg(test)]
